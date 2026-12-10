@@ -23,8 +23,8 @@ case ":$PATH:" in
 esac
 
 [ "$(brew --prefix)" = '/home/linuxbrew/.linuxbrew' ] || fail 'unexpected Homebrew prefix'
-grep -q '^PATH="/home/linuxbrew/.linuxbrew/bin:' /etc/environment \
-  || fail '/etc/environment does not include Homebrew'
+grep -q '^PATH="/home/vscode/.local/bin:' /etc/environment \
+  || fail '/etc/environment does not include the user bin directory'
 login_shell="$(getent passwd vscode | cut -d: -f7)"
 [ "$login_shell" = '/bin/bash' ] || fail "login shell is $login_shell"
 
