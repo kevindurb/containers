@@ -85,8 +85,9 @@ RUN printf '%s\n' 'eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv bash)"' 
 
 # DevPod runs lifecycle hooks with `su <user> -c`, and PAM replaces PATH from
 # /etc/environment. Keep Homebrew and the conventional Feature install locations
-# there so postCreate/onCreate can call just, go, and nvm tools directly.
-RUN printf '%s\n' 'PATH="/home/vscode/.local/bin:/usr/local/share/nvm/current/bin:/usr/local/go/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"' > /etc/environment
+# there so postCreate/onCreate can call just and go directly. Do not pre-seed the
+# nvm path: the Node Feature detects it and then skips its own npm prefix.
+RUN printf '%s\n' 'PATH="/home/vscode/.local/bin:/usr/local/go/bin:/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"' > /etc/environment
 
 # Login shell stays POSIX because Devcontainer Features run user snippets with
 # `su <user> -c`, which honors /etc/passwd rather than $SHELL. The dotfiles
