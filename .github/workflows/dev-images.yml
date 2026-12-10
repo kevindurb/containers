@@ -24,8 +24,17 @@ concurrency:
 
 jobs:
   build:
-    name: Build and test dev-base, then dev-agents (amd64)
-    runs-on: ubuntu-24.04
+    name: Build and test dev-base, then dev-agents (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            platform: linux/amd64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
 
     permissions:
       contents: read
@@ -34,9 +43,6 @@ jobs:
     env:
       BASE_IMAGE: ghcr.io/${{ github.repository_owner }}/dev-base
       AGENTS_IMAGE: ghcr.io/${{ github.repository_owner }}/dev-agents
-      PUBLISH_MAIN: >-
-        ${{ github.ref == 'refs/heads/main' &&
-        github.event_name != 'pull_request' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -47,14 +53,12 @@ jobs:
         with:
           images: ${{ env.BASE_IMAGE }}
           tags: |
-            type=sha
-            type=raw,value=latest,enable=${{ env.PUBLISH_MAIN }}
-            type=raw,value={{date 'YYYY.MM.DD'}},enable=${{ env.PUBLISH_MAIN }}
+            type=sha,suffix=-${{ matrix.arch }}
 
       - name: Build dev-base locally
         uses: redhat-actions/buildah-build@v2
         with:
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           tags: |
             localhost/dev-base:ci
             ${{ steps.base_meta.outputs.tags }}
@@ -65,22 +69,26 @@ jobs:
       - name: Smoke test dev-base
         run: podman run --rm localhost/dev-base:ci /usr/local/bin/dev-base-smoke
 
+      # Devcontainers that set remoteUser root must get root's home, not vscode's.
+      - name: Check root HOME in dev-base
+        run: >-
+          test "$(podman run --rm --user root localhost/dev-base:ci
+          printenv HOME)" = /root
+
       - name: Docker metadata (dev-agents)
         id: agents_meta
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.AGENTS_IMAGE }}
           tags: |
-            type=sha
-            type=raw,value=latest,enable=${{ env.PUBLISH_MAIN }}
-            type=raw,value={{date 'YYYY.MM.DD'}},enable=${{ env.PUBLISH_MAIN }}
+            type=sha,suffix=-${{ matrix.arch }}
 
       # Always consume the image built above. In particular, never resolve the
       # previous GHCR "latest" while a new dev-base is being validated.
       - name: Build dev-agents against local dev-base
         uses: redhat-actions/buildah-build@v2
         with:
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           build-args: |
             DEV_BASE_IMAGE=localhost/dev-base:ci
           tags: |
@@ -95,8 +103,13 @@ jobs:
           podman run --rm localhost/dev-agents:ci
           /usr/local/bin/dev-agents-smoke
 
-      # Publish only after both images pass. The base push precedes the agents
-      # push, so latest never points dev-agents at an unpublished base build.
+      - name: Check root HOME in dev-agents
+        run: >-
+          test "$(podman run --rm --user root localhost/dev-agents:ci
+          printenv HOME)" = /root
+
+      # Publish arch tags only after both images pass; the manifest job moves
+      # latest only once both arches are pushed.
       - name: Push dev-base
         if: github.event_name != 'pull_request'
         uses: redhat-actions/push-to-registry@v2
@@ -112,3 +125,78 @@ jobs:
           tags: ${{ steps.agents_meta.outputs.tags }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+  # One job, base first, so dev-agents:latest never moves ahead of dev-base:latest.
+  manifest:
+    name: Publish multi-arch manifests
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+      packages: write
+
+    env:
+      PUBLISH_MAIN: ${{ github.ref == 'refs/heads/main' }}
+
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata (dev-base dest tags)
+        id: dev_base_dest
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/dev-base
+          tags: |
+            type=sha
+            type=raw,value=latest,enable=${{ env.PUBLISH_MAIN }}
+            type=raw,value={{date 'YYYY.MM.DD'}},enable=${{ env.PUBLISH_MAIN }}
+
+      - name: Docker metadata (dev-base source tags)
+        id: dev_base_src
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/dev-base
+          tags: |
+            type=sha,suffix=-amd64
+            type=sha,suffix=-arm64
+
+      - name: Create & push dev-base manifest
+        uses: int128/docker-manifest-create-action@d6ac360314337bbfb870747d9616b83118acb330 # v2
+        with:
+          tags: ${{ steps.dev_base_dest.outputs.tags }}
+          sources: ${{ steps.dev_base_src.outputs.tags }}
+
+      - name: Docker metadata (dev-agents dest tags)
+        id: dev_agents_dest
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/dev-agents
+          tags: |
+            type=sha
+            type=raw,value=latest,enable=${{ env.PUBLISH_MAIN }}
+            type=raw,value={{date 'YYYY.MM.DD'}},enable=${{ env.PUBLISH_MAIN }}
+
+      - name: Docker metadata (dev-agents source tags)
+        id: dev_agents_src
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/dev-agents
+          tags: |
+            type=sha,suffix=-amd64
+            type=sha,suffix=-arm64
+
+      - name: Create & push dev-agents manifest
+        uses: int128/docker-manifest-create-action@d6ac360314337bbfb870747d9616b83118acb330 # v2
+        with:
+          tags: ${{ steps.dev_agents_dest.outputs.tags }}
+          sources: ${{ steps.dev_agents_src.outputs.tags }}

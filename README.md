@@ -2,7 +2,7 @@
 
 ## Personal development images
 
-Both images are built for `linux/amd64` and run as the non-root `vscode` user.
+Both images are published for `linux/amd64` and `linux/arm64` and run as the non-root `vscode` user.
 They are intended for DevPod and Kubernetes development environments; neither
 includes desktop packages, project-specific runtimes, host Podman, credentials,
 or agent sessions.
