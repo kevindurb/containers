@@ -43,9 +43,6 @@ jobs:
     env:
       BASE_IMAGE: ghcr.io/${{ github.repository_owner }}/dev-base
       AGENTS_IMAGE: ghcr.io/${{ github.repository_owner }}/dev-agents
-      PUBLISH_MAIN: >-
-        ${{ github.ref == 'refs/heads/main' &&
-        github.event_name != 'pull_request' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -106,6 +103,11 @@ jobs:
           podman run --rm localhost/dev-agents:ci
           /usr/local/bin/dev-agents-smoke
 
+      - name: Check root HOME in dev-agents
+        run: >-
+          test "$(podman run --rm --user root localhost/dev-agents:ci
+          printenv HOME)" = /root
+
       # Publish arch tags only after both images pass; the manifest job moves
       # latest only once both arches are pushed.
       - name: Push dev-base
@@ -124,61 +126,77 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+  # One job, base first, so dev-agents:latest never moves ahead of dev-base:latest.
   manifest:
-    name: Publish multi-arch ${{ matrix.image }}
+    name: Publish multi-arch manifests
     needs: build
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
-    strategy:
-      matrix:
-        image: [dev-base, dev-agents]
 
     permissions:
       contents: read
       packages: write
 
     env:
-      IMAGE: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
-      PUBLISH_MAIN: >-
-        ${{ github.ref == 'refs/heads/main' &&
-        github.event_name != 'pull_request' }}
+      PUBLISH_MAIN: ${{ github.ref == 'refs/heads/main' }}
 
     steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
       - name: Login to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Docker metadata (dest tags)
-        id: meta_dest
-        uses: docker/metadata-action@v5
+      - name: Docker metadata (dev-base dest tags)
+        id: dev_base_dest
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
-          images: ${{ env.IMAGE }}
+          images: ghcr.io/${{ github.repository_owner }}/dev-base
           tags: |
             type=sha
             type=raw,value=latest,enable=${{ env.PUBLISH_MAIN }}
             type=raw,value={{date 'YYYY.MM.DD'}},enable=${{ env.PUBLISH_MAIN }}
 
-      - name: Docker metadata (amd64 source tag)
-        id: meta_amd64
-        uses: docker/metadata-action@v5
+      - name: Docker metadata (dev-base source tags)
+        id: dev_base_src
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
-          images: ${{ env.IMAGE }}
-          tags: type=sha,suffix=-amd64
+          images: ghcr.io/${{ github.repository_owner }}/dev-base
+          tags: |
+            type=sha,suffix=-amd64
+            type=sha,suffix=-arm64
 
-      - name: Docker metadata (arm64 source tag)
-        id: meta_arm64
-        uses: docker/metadata-action@v5
+      - name: Create & push dev-base manifest
+        uses: int128/docker-manifest-create-action@d6ac360314337bbfb870747d9616b83118acb330 # v2
         with:
-          images: ${{ env.IMAGE }}
-          tags: type=sha,suffix=-arm64
+          tags: ${{ steps.dev_base_dest.outputs.tags }}
+          sources: ${{ steps.dev_base_src.outputs.tags }}
 
-      - name: Create & push multi-arch manifest
-        uses: int128/docker-manifest-create-action@v2
+      - name: Docker metadata (dev-agents dest tags)
+        id: dev_agents_dest
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
-          tags: ${{ steps.meta_dest.outputs.tags }}
-          sources: |
-            ${{ steps.meta_amd64.outputs.tags }}
-            ${{ steps.meta_arm64.outputs.tags }}
+          images: ghcr.io/${{ github.repository_owner }}/dev-agents
+          tags: |
+            type=sha
+            type=raw,value=latest,enable=${{ env.PUBLISH_MAIN }}
+            type=raw,value={{date 'YYYY.MM.DD'}},enable=${{ env.PUBLISH_MAIN }}
+
+      - name: Docker metadata (dev-agents source tags)
+        id: dev_agents_src
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/dev-agents
+          tags: |
+            type=sha,suffix=-amd64
+            type=sha,suffix=-arm64
+
+      - name: Create & push dev-agents manifest
+        uses: int128/docker-manifest-create-action@d6ac360314337bbfb870747d9616b83118acb330 # v2
+        with:
+          tags: ${{ steps.dev_agents_dest.outputs.tags }}
+          sources: ${{ steps.dev_agents_src.outputs.tags }}
