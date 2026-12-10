@@ -1,0 +1,114 @@
+---
+name: Build and Push Development Images
+
+"on":
+  push:
+    branches: [main]
+    paths:
+      - 'containers/dev-base/**'
+      - 'containers/dev-agents/**'
+      - '.github/workflows/dev-images.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'containers/dev-base/**'
+      - 'containers/dev-agents/**'
+      - '.github/workflows/dev-images.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '30 2 * * *'  # daily after the application image builds
+
+concurrency:
+  group: dev-images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test dev-base, then dev-agents (amd64)
+    runs-on: ubuntu-24.04
+
+    permissions:
+      contents: read
+      packages: write
+
+    env:
+      BASE_IMAGE: ghcr.io/${{ github.repository_owner }}/dev-base
+      AGENTS_IMAGE: ghcr.io/${{ github.repository_owner }}/dev-agents
+      PUBLISH_MAIN: >-
+        ${{ github.ref == 'refs/heads/main' &&
+        github.event_name != 'pull_request' }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Docker metadata (dev-base)
+        id: base_meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.BASE_IMAGE }}
+          tags: |
+            type=sha
+            type=raw,value=latest,enable=${{ env.PUBLISH_MAIN }}
+            type=raw,value={{date 'YYYY.MM.DD'}},enable=${{ env.PUBLISH_MAIN }}
+
+      - name: Build dev-base locally
+        uses: redhat-actions/buildah-build@v2
+        with:
+          platforms: linux/amd64
+          tags: |
+            localhost/dev-base:ci
+            ${{ steps.base_meta.outputs.tags }}
+          labels: ${{ steps.base_meta.outputs.labels }}
+          containerfiles: containers/dev-base/Containerfile
+          context: containers/dev-base
+
+      - name: Smoke test dev-base
+        run: podman run --rm localhost/dev-base:ci /usr/local/bin/dev-base-smoke
+
+      - name: Docker metadata (dev-agents)
+        id: agents_meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.AGENTS_IMAGE }}
+          tags: |
+            type=sha
+            type=raw,value=latest,enable=${{ env.PUBLISH_MAIN }}
+            type=raw,value={{date 'YYYY.MM.DD'}},enable=${{ env.PUBLISH_MAIN }}
+
+      # Always consume the image built above. In particular, never resolve the
+      # previous GHCR "latest" while a new dev-base is being validated.
+      - name: Build dev-agents against local dev-base
+        uses: redhat-actions/buildah-build@v2
+        with:
+          platforms: linux/amd64
+          build-args: |
+            DEV_BASE_IMAGE=localhost/dev-base:ci
+          tags: |
+            localhost/dev-agents:ci
+            ${{ steps.agents_meta.outputs.tags }}
+          labels: ${{ steps.agents_meta.outputs.labels }}
+          containerfiles: containers/dev-agents/Containerfile
+          context: containers/dev-agents
+
+      - name: Smoke test dev-agents
+        run: >-
+          podman run --rm localhost/dev-agents:ci
+          /usr/local/bin/dev-agents-smoke
+
+      # Publish only after both images pass. The base push precedes the agents
+      # push, so latest never points dev-agents at an unpublished base build.
+      - name: Push dev-base
+        if: github.event_name != 'pull_request'
+        uses: redhat-actions/push-to-registry@v2
+        with:
+          tags: ${{ steps.base_meta.outputs.tags }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push dev-agents
+        if: github.event_name != 'pull_request'
+        uses: redhat-actions/push-to-registry@v2
+        with:
+          tags: ${{ steps.agents_meta.outputs.tags }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}

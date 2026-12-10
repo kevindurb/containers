@@ -1,0 +1,105 @@
+FROM docker.io/homebrew/brew:latest AS homebrew
+
+# The builder includes a full homebrew/core tap (~1.5 GB). Homebrew's JSON API
+# supplies formula and bottle metadata without shipping that tap in the image.
+RUN rm -rf /home/linuxbrew/.linuxbrew/Homebrew/Library/Taps
+
+FROM mcr.microsoft.com/devcontainers/base:ubuntu-24.04
+
+USER root
+
+# Keep the final image independent of the Homebrew builder's Debian base.
+COPY --from=homebrew --chown=1000:1000 /home/linuxbrew/.linuxbrew /home/linuxbrew/.linuxbrew
+
+# Ubuntu toolchain packages follow the base image's security updates.
+# hadolint ignore=DL3008
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    build-essential \
+    ca-certificates \
+    curl \
+    file \
+    fzf \
+    git \
+    git-lfs \
+    jq \
+    less \
+    openssh-client \
+    pkg-config \
+    procps \
+    psmisc \
+    ripgrep \
+    shellcheck \
+    tmux \
+    unzip \
+    wget \
+    xz-utils \
+    yamllint \
+    zip \
+  && rm -rf /var/lib/apt/lists/*
+
+ENV HOME=/home/vscode \
+    HOMEBREW_PREFIX=/home/linuxbrew/.linuxbrew \
+    HOMEBREW_CELLAR=/home/linuxbrew/.linuxbrew/Cellar \
+    HOMEBREW_REPOSITORY=/home/linuxbrew/.linuxbrew/Homebrew \
+    HOMEBREW_NO_ANALYTICS=1 \
+    HOMEBREW_NO_AUTO_UPDATE=1 \
+    HOMEBREW_NO_ENV_HINTS=1 \
+    PATH=/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+USER vscode
+
+# Homebrew supplies current editor and terminal tools without adding project
+# runtimes. Build prerequisites remain in the Ubuntu toolchain above.
+RUN brew update \
+  && brew install \
+    bat \
+    chezmoi \
+    eza \
+    fish \
+    fisher \
+    git-delta \
+    just \
+    lazygit \
+    neovim \
+    sesh \
+    starship \
+    stylua \
+    taplo \
+    tree-sitter-cli \
+    yamlfmt \
+    yq \
+    zoxide \
+  && brew cleanup --prune=all \
+  && rm -rf "$(brew --cache)"
+
+USER root
+
+# Make Homebrew available to login shells as well as through the image PATH.
+# The single quotes intentionally write shell code for evaluation at login.
+# hadolint ignore=SC2016
+RUN printf '%s\n' 'eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv bash)"' > /etc/profile.d/homebrew.sh \
+  && mkdir -p /etc/fish/conf.d \
+  && printf '%s\n' 'eval (/home/linuxbrew/.linuxbrew/bin/brew shellenv fish)' > /etc/fish/conf.d/homebrew.fish \
+  && printf '%s\n' /home/linuxbrew/.linuxbrew/bin/fish >> /etc/shells
+
+# DevPod runs lifecycle hooks with `su <user> -c`, and PAM replaces PATH from
+# /etc/environment. Keep Homebrew there so postCreate/onCreate can call just and
+# other brew tools without every project restating the PATH.
+RUN printf '%s\n' 'PATH="/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"' > /etc/environment
+
+# Login shell stays POSIX because Devcontainer Features run user snippets with
+# `su <user> -c`, which honors /etc/passwd rather than $SHELL. The dotfiles
+# .bashrc starts Fish for interactive sessions, so terminals still land in Fish.
+RUN chsh -s /bin/bash vscode
+
+COPY --chmod=0755 smoke-test.sh /usr/local/bin/dev-base-smoke
+
+# Build scripts and Features expect a POSIX shell; interactive terminals enter
+# Fish through the dotfiles .bashrc.
+ENV SHELL=/bin/bash \
+    EDITOR=nvim \
+    VISUAL=nvim
+
+WORKDIR /home/vscode
+USER 1000:1000

@@ -20,6 +20,36 @@
       ],
       "depNameTemplate": "@earendil-works/pi-coding-agent",
       "datasourceTemplate": "npm"
+    },
+    {
+      "description": "Track the OpenCode npm version pinned in the dev-agents Containerfile",
+      "customType": "regex",
+      "fileMatch": ["containers/dev-agents/Containerfile"],
+      "matchStrings": [
+        "@opencode/cli@(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)"
+      ],
+      "depNameTemplate": "@opencode/cli",
+      "datasourceTemplate": "npm"
+    },
+    {
+      "description": "Track the Claude Code npm version pinned in the dev-agents Containerfile",
+      "customType": "regex",
+      "fileMatch": ["containers/dev-agents/Containerfile"],
+      "matchStrings": [
+        "@anthropic-ai/claude-code@(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)"
+      ],
+      "depNameTemplate": "@anthropic-ai/claude-code",
+      "datasourceTemplate": "npm"
+    },
+    {
+      "description": "Track the Pi npm version pinned in the dev-agents Containerfile",
+      "customType": "regex",
+      "fileMatch": ["containers/dev-agents/Containerfile"],
+      "matchStrings": [
+        "@earendil-works/pi-coding-agent@(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)"
+      ],
+      "depNameTemplate": "@earendil-works/pi-coding-agent",
+      "datasourceTemplate": "npm"
     }
   ],
   "packageRules": [

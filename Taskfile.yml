@@ -3,6 +3,9 @@ version: 3
 
 vars:
   ARCH: amd64
+  BUILD_ARGS: ''
+  CONTEXT: .
+  DEV_BASE_IMAGE: localhost/dev-base:local
 
 tasks:
   default: task --list-all
@@ -14,9 +17,10 @@ tasks:
     cmd: >
       podman build
       --platform linux/{{.ARCH}}
+      {{.BUILD_ARGS}}
       -t {{.TAG}}
       -f {{.FILE}}
-      .
+      {{.CONTEXT}}
 
   build:*:
     vars:
@@ -26,3 +30,28 @@ tasks:
       vars:
         FILE: ./containers/{{.CONTAINER}}/Containerfile
         TAG: '{{.CONTAINER}}:local'
+        CONTEXT: ./containers/{{.CONTAINER}}
+
+  build:dev-agents:
+    desc: Build dev-agents against DEV_BASE_IMAGE (defaults to local dev-base)
+    cmd:
+      task: build
+      vars:
+        FILE: ./containers/dev-agents/Containerfile
+        TAG: dev-agents:local
+        CONTEXT: ./containers/dev-agents
+        BUILD_ARGS: '--build-arg DEV_BASE_IMAGE={{.DEV_BASE_IMAGE}}'
+
+  smoke:*:
+    vars:
+      CONTAINER: '{{index .MATCH 0}}'
+    cmd:
+      podman run --rm {{.CONTAINER}}:local /usr/local/bin/{{.CONTAINER}}-smoke
+
+  dev-images:
+    desc: Build and smoke test dev-base, then dev-agents
+    cmds:
+      - task: build:dev-base
+      - task: smoke:dev-base
+      - task: build:dev-agents
+      - task: smoke:dev-agents

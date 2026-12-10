@@ -1,0 +1,52 @@
+ARG DEV_BASE_IMAGE=ghcr.io/kevindurb/dev-base:latest
+ARG NODE_IMAGE=node:24-bookworm-slim
+
+FROM ${NODE_IMAGE} AS node24
+
+FROM ${DEV_BASE_IMAGE}
+
+USER root
+
+# Keep the agents' Node runtime independent from any runtime used by a mounted
+# project. The CLIs below live in this prefix; NPM_CONFIG_PREFIX is set only for
+# the build so project devcontainers can use nvm/other Node installs freely.
+COPY --from=node24 /usr/local/bin/node /opt/node24/bin/node
+COPY --from=node24 /usr/local/lib/node_modules/npm /opt/node24/lib/node_modules/npm
+
+ENV PATH=/opt/node24/bin:${PATH} \
+    NPM_CONFIG_UPDATE_NOTIFIER=false \
+    DEV_AGENT_IMAGE=1 \
+    AGENT_STATE_HOME=/workspaces/.agent-state \
+    CLAUDE_CONFIG_DIR=/workspaces/.agent-state/claude \
+    PI_CODING_AGENT_DIR=/workspaces/.agent-state/pi \
+    PI_CODING_AGENT_SESSION_DIR=/workspaces/.agent-state/pi/sessions \
+    DISABLE_AUTOUPDATER=1 \
+    PI_SKIP_VERSION_CHECK=1
+
+# DevPod lifecycle hooks run through `su`, which reloads PATH from
+# /etc/environment, so put the agent runtime ahead of Homebrew there as well.
+RUN sed -i 's|^PATH="|PATH="/opt/node24/bin:|' /etc/environment \
+  && grep -q '^PATH="/opt/node24/bin:' /etc/environment
+
+# OpenCode and Claude Code need their package install scripts to select the
+# native binaries. OpenCode's selected binary is copied into cli/bin, so its
+# optional platform packages are removed after installation. Agent credentials
+# and sessions are intentionally not added.
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /opt/node24/bin/npm \
+  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /opt/node24/bin/npx \
+  && HOME=/tmp/dev-agents-home NPM_CONFIG_PREFIX=/opt/node24 npm install --global \
+    --cache /tmp/dev-agents-npm-cache \
+    --allow-scripts=@anthropic-ai/claude-code,@opencode/cli,protobufjs \
+    @opencode/cli@2.4.6 \
+    @anthropic-ai/claude-code@2.1.340 \
+    @earendil-works/pi-coding-agent@1.8.0 \
+  && rm -rf \
+    /opt/node24/lib/node_modules/@opencode/cli/node_modules \
+    /tmp/dev-agents-home \
+    /tmp/dev-agents-npm-cache
+
+COPY --chmod=0755 smoke-test.sh /usr/local/bin/dev-agents-smoke
+
+# Do not create /workspaces or AGENT_STATE_HOME here. The workspace/Chezmoi
+# setup owns those paths and links the appropriate per-workspace state.
+USER 1000:1000
